@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { N8nIcon, N8nInput, N8nButton } from '@n8n/design-system';
+import { N8nIcon, N8nInput, N8nButton, N8nTooltip } from '@n8n/design-system';
 import VueMarkdown from 'vue-markdown-render';
-import hljs from 'highlight.js/lib/core';
 import markdownLink from 'markdown-it-link-attributes';
 import type MarkdownIt from 'markdown-it';
 import ChatMessageActions from './ChatMessageActions.vue';
+import CredentialIcon from '@/features/credentials/components/CredentialIcon.vue';
 import { useClipboard } from '@/composables/useClipboard';
-import { ref, nextTick, watch, useTemplateRef } from 'vue';
+import { ref, nextTick, watch, useTemplateRef, computed } from 'vue';
 import ChatTypingIndicator from '@/features/chatHub/components/ChatTypingIndicator.vue';
 import type { ChatHubMessageDto } from '@n8n/api-types';
+import { PROVIDER_CREDENTIAL_TYPE_MAP } from '@n8n/api-types';
+import { useChatHubMarkdownOptions } from '@/features/chatHub/composables/useChatHubMarkdownOptions';
 
-const { message, compact, isEditing, isStreaming } = defineProps<{
+const { message, compact, isEditing, isStreaming, minHeight } = defineProps<{
 	message: ChatHubMessageDto;
 	compact: boolean;
 	isEditing: boolean;
 	isStreaming: boolean;
+	/**
+	 * minHeight allows scrolling agent's response to the top while it is being generated
+	 */
+	minHeight?: number;
 }>();
 
 const emit = defineEmits<{
@@ -29,6 +35,14 @@ const clipboard = useClipboard();
 const editedText = ref('');
 const textareaRef = useTemplateRef('textarea');
 const justCopied = ref(false);
+const { markdownOptions, forceReRenderKey } = useChatHubMarkdownOptions();
+
+const credentialTypeName = computed(() => {
+	if (message.type !== 'ai' || !message.provider) {
+		return null;
+	}
+	return PROVIDER_CREDENTIAL_TYPE_MAP[message.provider] ?? null;
+});
 
 async function handleCopy() {
 	const text = message.content;
@@ -58,18 +72,6 @@ function handleConfirmEdit() {
 function handleRegenerate() {
 	emit('regenerate', message);
 }
-
-const markdownOptions = {
-	highlight(str: string, lang: string) {
-		if (lang && hljs.getLanguage(lang)) {
-			try {
-				return hljs.highlight(str, { language: lang }).value;
-			} catch {}
-		}
-
-		return ''; // use external default escaping
-	},
-};
 
 const linksNewTabPlugin = (vueMarkdownItInstance: MarkdownIt) => {
 	vueMarkdownItInstance.use(markdownLink, {
@@ -105,10 +107,19 @@ watch(
 				[$style.compact]: compact,
 			},
 		]"
-		:data-message-id="message.id"
+		:style="minHeight ? { minHeight: `${minHeight}px` } : undefined"
 	>
 		<div :class="$style.avatar">
-			<N8nIcon :icon="message.type === 'human' ? 'user' : 'sparkles'" width="20" height="20" />
+			<N8nIcon v-if="message.type === 'human'" icon="user" width="20" height="20" />
+			<N8nTooltip
+				v-else-if="message.type === 'ai' && credentialTypeName"
+				:show-after="100"
+				placement="left"
+			>
+				<template #content>{{ message.model }}</template>
+				<CredentialIcon :size="20" :credential-type-name="credentialTypeName" />
+			</N8nTooltip>
+			<N8nIcon v-else icon="sparkles" width="20" height="20" />
 		</div>
 		<div :class="$style.content">
 			<div v-if="isEditing" :class="$style.editContainer">
@@ -134,6 +145,7 @@ watch(
 			<template v-else>
 				<div :class="$style.chatMessage">
 					<VueMarkdown
+						:key="forceReRenderKey"
 						:class="[$style.chatMessageMarkdown, 'chat-message-markdown']"
 						:source="message.content"
 						:options="markdownOptions"
@@ -254,8 +266,10 @@ watch(
 	gap: var(--spacing--2xs);
 }
 
-.textarea {
-	width: 100%;
+.textarea textarea {
+	font-family: inherit;
+	background-color: var(--color--background--light-3);
+	border-radius: var(--radius--lg);
 }
 
 .editActions {
